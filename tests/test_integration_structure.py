@@ -195,5 +195,86 @@ class TestCoordinatorEventStateMachine(unittest.TestCase):
         self.assertFalse(coord.state.night_light)
 
 
+class _FlakyClient:
+    """Fake client: the socket connects, but the first setup RPC fails once.
+
+    Reproduces a doorbell that accepts TCP + login right after a network blip
+    but times out on the first getDeviceInfo call.
+    """
+
+    host = "192.168.1.20"
+    port = 35000
+
+    def __init__(self, proto_mod) -> None:
+        self._proto = proto_mod
+        self._connected = False
+        self.device_info_calls = 0
+        self.close_calls = 0
+
+    @property
+    def connected(self) -> bool:
+        return self._connected
+
+    async def async_connect(self) -> None:
+        self._connected = True
+
+    def set_disconnect_callback(self, cb) -> None:
+        self._cb = cb
+
+    async def async_get_device_info(self):
+        self.device_info_calls += 1
+        if self.device_info_calls == 1:
+            raise self._proto.LorexConnectionError("RPC timeout")
+        return self._proto.LorexDeviceInfo()
+
+    async def async_subscribe_events(self, cb) -> None:
+        return None
+
+    async def async_close(self) -> None:
+        self.close_calls += 1
+        self._connected = False
+
+
+class TestCoordinatorReconnect(unittest.IsolatedAsyncioTestCase):
+    """A reconnect that fails half-way must not leave the doorbell unavailable."""
+
+    async def test_partial_connect_failure_is_retried(self) -> None:
+        import asyncio
+
+        coord_mod, proto_mod = _load_coordinator_and_protocol()
+        client = _FlakyClient(proto_mod)
+        coord = coord_mod.LorexDoorbellCoordinator(_DummyHass(), _DummyEntry(), client)
+
+        async def _no_config_refresh() -> None:
+            return None
+
+        coord.async_refresh_config = _no_config_refresh
+
+        old_delay = coord_mod.RECONNECT_INITIAL_DELAY
+        coord_mod.RECONNECT_INITIAL_DELAY = 0
+        try:
+            coord._running = True
+            coord.state.connected = False
+            coord._reconnect_event.set()
+            task = asyncio.ensure_future(coord._supervisor_loop())
+            for _ in range(200):
+                await asyncio.sleep(0)
+                if coord.state.connected:
+                    break
+            coord._running = False
+            coord._reconnect_event.set()
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+        finally:
+            coord_mod.RECONNECT_INITIAL_DELAY = old_delay
+
+        self.assertTrue(coord.state.connected, "coordinator stuck unavailable")
+        self.assertEqual(client.device_info_calls, 2)
+        self.assertGreaterEqual(client.close_calls, 1, "half-open socket not closed")
+
+
 if __name__ == "__main__":
     unittest.main()
