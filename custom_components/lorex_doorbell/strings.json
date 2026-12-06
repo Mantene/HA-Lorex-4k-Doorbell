@@ -1,0 +1,95 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect to Lorex 4K Doorbell",
+        "description": "Enter your doorbell's local network address and Device Password (set during initial setup in the Lorex app, not your Lorex Cloud password).",
+        "data": {
+          "host": "Host / IP address",
+          "port": "Control port (DVRIP)",
+          "rtsp_port": "RTSP port",
+          "username": "Username",
+          "password": "Device password"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Re-authenticate Lorex Doorbell",
+        "description": "Update the local Device Password for {name} ({host}).",
+        "data": {
+          "username": "Username",
+          "password": "Device password"
+        }
+      },
+      "reconfigure": {
+        "title": "Reconfigure Lorex Doorbell",
+        "description": "Update connection settings for {name}.",
+        "data": {
+          "host": "Host / IP address",
+          "port": "Control port (DVRIP)",
+          "rtsp_port": "RTSP port",
+          "username": "Username",
+          "password": "Device password"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Failed to connect to the doorbell on the configured host and port.",
+      "invalid_auth": "Invalid username or device password.",
+      "unknown": "Unexpected error communicating with the doorbell."
+    },
+    "abort": {
+      "already_configured": "This Lorex doorbell is already configured.",
+      "reauth_successful": "Re-authentication was successful.",
+      "reconfigure_successful": "Reconfiguration was successful."
+    }
+  },
+  "entity": {
+    "camera": {
+      "main": {
+        "name": "Main stream"
+      },
+      "sub": {
+        "name": "Substream"
+      }
+    },
+    "event": {
+      "doorbell": {
+        "name": "Doorbell",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "ring": "Ringing"
+            }
+          }
+        }
+      }
+    },
+    "binary_sensor": {
+      "ringing": {
+        "name": "Doorbell ringing"
+      },
+      "motion": {
+        "name": "Motion"
+      },
+      "person": {
+        "name": "Person"
+      },
+      "night_light": {
+        "name": "Night light"
+      }
+    },
+    "switch": {
+      "status_led": {
+        "name": "Status LED"
+      },
+      "silence_chime": {
+        "name": "Silence chime"
+      }
+    },
+    "number": {
+      "ring_volume": {
+        "name": "Ring volume"
+      }
+    }
+  }
+}

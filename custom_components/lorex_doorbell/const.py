@@ -1,0 +1,24 @@
+"""Constants for the Lorex 4K Doorbell integration."""
+
+from __future__ import annotations
+
+DOMAIN = "lorex_doorbell"
+
+DEFAULT_PORT = 35000
+DEFAULT_RTSP_PORT = 554
+DEFAULT_USERNAME = "admin"
+DEFAULT_NAME = "Lorex Doorbell"
+
+CONF_RTSP_PORT = "rtsp_port"
+
+# Protocol defaults
+DHDISCOVER_UDP_PORT = 37810
+KEEPALIVE_INTERVAL_SECONDS = 15.0
+RPC_TIMEOUT_SECONDS = 10.0
+RECONNECT_INITIAL_DELAY = 2.0
+RECONNECT_MAX_DELAY = 60.0
+DOORBELL_RING_FALLBACK_TIMEOUT = 15.0
+CONFIG_REFRESH_INTERVAL_SECONDS = 300.0
+
+# Signal & event names
+EVENT_DOORBELL_RING = "ring"

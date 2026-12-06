@@ -1,0 +1,15 @@
+{
+  "domain": "lorex_doorbell",
+  "name": "Lorex 4K Doorbell",
+  "codeowners": [],
+  "config_flow": true,
+  "dependencies": [
+    "ffmpeg",
+    "stream"
+  ],
+  "documentation": "https://github.com/mhood/lorex-doorbell-ha",
+  "iot_class": "local_push",
+  "issue_tracker": "https://github.com/mhood/lorex-doorbell-ha/issues",
+  "requirements": [],
+  "version": "0.1.0"
+}

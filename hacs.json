@@ -1,0 +1,5 @@
+{
+  "name": "Lorex 4K Doorbell",
+  "render_readme": true,
+  "homeassistant": "2024.12.0"
+}
