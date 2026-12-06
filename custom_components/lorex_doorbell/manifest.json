@@ -1,6 +1,10 @@
 {
   "domain": "lorex_doorbell",
   "name": "Lorex 4K Doorbell",
+  "categories": [
+    "security_safety.doorbells_intercoms",
+    "security_safety.cameras"
+  ],
   "codeowners": [
     "@Mantene"
   ],
