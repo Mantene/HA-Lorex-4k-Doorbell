@@ -1,15 +1,22 @@
 {
   "domain": "lorex_doorbell",
   "name": "Lorex 4K Doorbell",
-  "codeowners": [],
+  "categories": [
+    "security_safety.doorbells_intercoms",
+    "security_safety.cameras"
+  ],
+  "codeowners": [
+    "@Mantene"
+  ],
   "config_flow": true,
   "dependencies": [
     "ffmpeg",
     "stream"
   ],
-  "documentation": "https://github.com/mhood/lorex-doorbell-ha",
+  "documentation": "https://github.com/Mantene/HA-Lorex-4k-Doorbell",
+  "integration_type": "device",
   "iot_class": "local_push",
-  "issue_tracker": "https://github.com/mhood/lorex-doorbell-ha/issues",
+  "issue_tracker": "https://github.com/Mantene/HA-Lorex-4k-Doorbell/issues",
   "requirements": [],
   "version": "0.1.0"
 }

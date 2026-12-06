@@ -12,3 +12,6 @@ venv/
 *.jpg
 *.jpeg
 *.png
+
+# Brand images for the Marketplace must be committed
+!custom_components/lorex_doorbell/brand/*.png
