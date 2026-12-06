@@ -19,14 +19,34 @@ No Lorex Cloud account, no NVR required, and zero third-party Python dependencie
 | **Switch** | Silence chime | Controls `DoorBellSound.SilenceEnable` |
 | **Number** | Ring volume | Controls `DoorBellSound.RingVolume` (0–100%) |
 
-## Installation via HACS (Custom Repository)
+## Installation
 
-1. Push or host this repository on GitHub.
-2. In Home Assistant, open **HACS → Integrations**.
-3. Click the three-dots menu (**⋮**) in the top-right corner → **Custom repositories**.
-4. Add your GitHub repository URL and select category **Integration**.
-5. Search for **Lorex 4K Doorbell** in HACS and click **Download**.
-6. **Restart Home Assistant**.
+### Home Assistant Marketplace (2026.11 and newer)
+
+[![Open your Home Assistant instance and open this repository in the Marketplace.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=Mantene&repository=HA-Lorex-4k-Doorbell&category=integration)
+
+1. In Home Assistant, open **Settings → Marketplace**.
+2. Search for **Lorex 4K Doorbell** and select **Download**.
+   - Not in the catalog yet? Use the button above, or **⋮ → Add from link** with `https://github.com/Mantene/HA-Lorex-4k-Doorbell` (category **Integration**). Adding a custom repository requires connecting a GitHub account to the Marketplace.
+3. **Restart Home Assistant**.
+
+### HACS (Home Assistant 2026.10 and older)
+
+1. Open **HACS → ⋮ → Custom repositories**.
+2. Add `https://github.com/Mantene/HA-Lorex-4k-Doorbell` with category **Integration**.
+3. Search for **Lorex 4K Doorbell**, select **Download**, then **restart Home Assistant**.
+
+### Manual
+
+Copy `custom_components/lorex_doorbell` into your Home Assistant `config/custom_components/` folder and restart.
+
+## Compatibility
+
+| Model | Status |
+| :--- | :--- |
+| Lorex 4K Wired Video Doorbell `B862AJ` | Tested |
+
+Other Lorex doorbells that close ports `80`/`443` and expose TCP `35000` + RTSP `554` may work. If yours does (or doesn't), please [open an issue](https://github.com/Mantene/HA-Lorex-4k-Doorbell/issues) with the model number so this table can be updated.
 
 ## Configuration
 
@@ -41,42 +61,80 @@ No Lorex Cloud account, no NVR required, and zero third-party Python dependencie
 
 ## Example Automations
 
-### Send a notification with snapshot when the doorbell is pressed
+Entity IDs below are examples; yours depend on the name and area you give the doorbell.
+
+### Send a notification with a snapshot when the doorbell is pressed
+
+The image is fetched through Home Assistant's authenticated camera proxy. Avoid saving snapshots to `/config/www`: everything there is served publicly at `/local/` without a login.
 
 ```yaml
 alias: Front Doorbell Pressed Notification
-trigger:
-  - trigger: state
-    entity_id: event.the_front_door_doorbell
-action:
-  - action: camera.snapshot
+mode: single
+triggers:
+  - trigger: event.received
     target:
-      entity_id: camera.the_front_door_substream
-    data:
-      filename: /config/www/tmp/front_door_last.jpg
+      entity_id: event.the_front_door_doorbell
+    options:
+      event_type:
+        - ring
+actions:
   - action: notify.mobile_app_your_phone
     data:
       title: Front Door
       message: Someone is at the front door!
       data:
-        image: /local/tmp/front_door_last.jpg
+        image: /api/camera_proxy/camera.the_front_door_main_stream
+        entity_id: camera.the_front_door_main_stream
+        push:
+          interruption-level: time-sensitive
 ```
 
-### Turn on porch lights when a person is detected at night
+### Turn on the porch light when a person is detected after dark
 
 ```yaml
 alias: Front Door Person Detected
-trigger:
-  - trigger: state
-    entity_id: binary_sensor.the_front_door_person
-    to: "on"
-condition:
-  - condition: sun
-    after: sunset
-action:
+mode: single
+triggers:
+  - trigger: occupancy.detected
+    target:
+      entity_id: binary_sensor.the_front_door_person
+conditions:
+  - condition: state
+    entity_id: sun.sun
+    state: below_horizon
+  - condition: state
+    entity_id: light.front_porch
+    state: "off"
+actions:
   - action: light.turn_on
     target:
       entity_id: light.front_porch
+```
+
+### Silence the indoor chime overnight
+
+```yaml
+alias: Doorbell chime quiet hours
+triggers:
+  - trigger: time
+    at: "20:00:00"
+  - trigger: time
+    at: "07:00:00"
+  - trigger: homeassistant
+    event: start
+actions:
+  - if:
+      - condition: time
+        after: "20:00:00"
+        before: "07:00:00"
+    then:
+      - action: switch.turn_on
+        target:
+          entity_id: switch.the_front_door_silence_chime
+    else:
+      - action: switch.turn_off
+        target:
+          entity_id: switch.the_front_door_silence_chime
 ```
 
 ## Protocol Notes
@@ -93,3 +151,9 @@ Run the unit test suite (no Home Assistant installation or hardware required):
 ```bash
 python3 -m unittest discover -s tests -v
 ```
+
+Every push and pull request also runs the HACS validation action, hassfest, and the unit tests (see `.github/workflows/`).
+
+## Disclaimer
+
+This is an independent community project. It is not affiliated with, endorsed by, or supported by Lorex Technology or Dahua. "Lorex" is a trademark of its owner and is used here only to describe compatibility.
