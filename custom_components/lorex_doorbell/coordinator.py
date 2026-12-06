@@ -188,6 +188,14 @@ class LorexDoorbellCoordinator:
         self.state.connected = True
         self._notify_listeners()
 
+    async def _drop_half_open_connection(self) -> None:
+        """Close a socket left open by a reconnect that failed part-way."""
+        self.state.connected = False
+        try:
+            await self.client.async_close()
+        except Exception:  # noqa: BLE001
+            _LOGGER.debug("Error closing half-open connection", exc_info=True)
+
     @callback
     def _handle_disconnect(self, err: Exception | None) -> None:
         if not self._running:
@@ -214,19 +222,28 @@ class LorexDoorbellCoordinator:
                 if not self._running:
                     return
 
-                while self._running and not self.client.connected:
+                # Loop on our own "fully set up" flag, not the socket state:
+                # a reconnect can open the socket and log in, then fail on a
+                # later setup RPC. The socket then reports connected while
+                # nothing is subscribed, and the entities stay unavailable.
+                attempt = 0
+                while self._running and not self.state.connected:
+                    attempt += 1
                     _LOGGER.debug(
-                        "Reconnecting to Lorex doorbell %s in %.1fs",
+                        "Reconnecting to Lorex doorbell %s in %.1fs (attempt %d)",
                         self.client.host,
                         delay,
+                        attempt,
                     )
                     await asyncio.sleep(delay)
                     if not self._running:
                         return
                     try:
                         await self._connect_and_subscribe()
-                        _LOGGER.info(
-                            "Reconnected to Lorex doorbell %s", self.client.host
+                        _LOGGER.warning(
+                            "Reconnected to Lorex doorbell %s after %d attempt(s)",
+                            self.client.host,
+                            attempt,
                         )
                         delay = RECONNECT_INITIAL_DELAY
                         break
@@ -236,11 +253,18 @@ class LorexDoorbellCoordinator:
                             self.client.host,
                             err,
                         )
+                        await self._drop_half_open_connection()
                         self.entry.async_start_reauth(self.hass)
                         return
-                    except LorexError as err:
-                        _LOGGER.debug(
-                            "Reconnect attempt to %s failed: %s",
+                    except Exception as err:  # noqa: BLE001
+                        # Anything else (including unexpected parse errors) must
+                        # not kill this supervisor task, or the integration would
+                        # stay unavailable until Home Assistant restarts.
+                        await self._drop_half_open_connection()
+                        log = _LOGGER.warning if attempt == 1 else _LOGGER.debug
+                        log(
+                            "Reconnect attempt %d to Lorex doorbell %s failed: %s",
+                            attempt,
                             self.client.host,
                             err,
                         )
