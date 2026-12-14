@@ -328,5 +328,79 @@ class TestAsyncClientMockServer(unittest.IsolatedAsyncioTestCase):
             await server.wait_closed()
 
 
+class TestConfigWriteSafety(unittest.IsolatedAsyncioTestCase):
+    """Read-modify-write helpers must never write a table they did not read."""
+
+    def _client_with_table(self, table):
+        client = proto.LorexDoorbellClient("127.0.0.1", "admin", "x")
+        writes: list[tuple[str, object]] = []
+
+        async def fake_get(name):
+            return table
+
+        async def fake_set(name, value):
+            writes.append((name, value))
+
+        client.async_get_config = fake_get  # type: ignore[method-assign]
+        client.async_set_config = fake_set  # type: ignore[method-assign]
+        return client, writes
+
+    async def test_status_led_refuses_unexpected_shapes(self) -> None:
+        for bad in (None, {}, [], ["x"], {"Enable": True}, "garbage"):
+            client, writes = self._client_with_table(bad)
+            with self.assertRaises(proto.LorexConfigError):
+                await client.async_set_status_led(True)
+            self.assertEqual(writes, [], f"wrote a guessed table for {bad!r}")
+
+    async def test_status_led_writes_back_read_table(self) -> None:
+        table = [{"Enable": True, "Other": 7}, {"Enable": True}]
+        client, writes = self._client_with_table(table)
+        await client.async_set_status_led(False)
+        self.assertEqual(
+            writes, [("LightGlobal", [{"Enable": False, "Other": 7}, {"Enable": True}])]
+        )
+
+    async def test_doorbell_sound_refuses_unexpected_shapes(self) -> None:
+        for bad in (None, {}, [], "garbage"):
+            client, writes = self._client_with_table(bad)
+            with self.assertRaises(proto.LorexConfigError):
+                await client.async_set_silence_chime(True)
+            with self.assertRaises(proto.LorexConfigError):
+                await client.async_set_ring_volume(10)
+            self.assertEqual(writes, [])
+
+
+class TestNetworkInputLimits(unittest.IsolatedAsyncioTestCase):
+    """Oversized or hostile frames from the LAN must be rejected, not buffered."""
+
+    async def test_oversized_packet_rejected(self) -> None:
+        reader = asyncio.StreamReader()
+        hdr = bytearray(32)
+        hdr[0] = 0xF6
+        struct.pack_into("<I", hdr, 4, proto._MAX_PACKET_BODY + 1)
+        reader.feed_data(bytes(hdr))
+        with self.assertRaises(proto.LorexConnectionError):
+            await proto.LorexDoorbellClient._read_packet(reader)
+
+    def test_discovery_uses_source_address_and_tolerates_junk(self) -> None:
+        def pkt(payload) -> bytes:
+            body = json.dumps(payload).encode()
+            return struct.pack("<I4sIIIIII", 0x20, b"DHIP", 0, 0, len(body), 0, len(body), 0) + body
+
+        good = pkt({"method": "client.notifyDevInfo", "params": {"deviceInfo": {
+            "IPv4Address": {"IPAddress": "8.8.8.8"}, "Port": 35000}}})
+        dev = proto.parse_dhdiscover_reply(good, source_host="192.168.1.50")
+        self.assertIsNotNone(dev)
+        self.assertEqual(dev.host, "192.168.1.50")
+
+        junk = pkt({"method": "client.notifyDevInfo", "params": {"deviceInfo": {
+            "IPv4Address": "not-a-dict", "Port": "abc"}}})
+        dev = proto.parse_dhdiscover_reply(junk, source_host="192.168.1.51")
+        self.assertIsNotNone(dev)
+        self.assertEqual(dev.port, proto.DEFAULT_PORT)
+
+        self.assertIsNone(proto.parse_dhdiscover_reply(pkt(["not", "a", "dict"])))
+
+
 if __name__ == "__main__":
     unittest.main()

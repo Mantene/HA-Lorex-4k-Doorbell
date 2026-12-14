@@ -10,6 +10,11 @@ import voluptuous as vol
 
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
 from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_PORT, CONF_USERNAME
+from homeassistant.helpers.selector import (
+    TextSelector,
+    TextSelectorConfig,
+    TextSelectorType,
+)
 
 from .const import (
     CONF_RTSP_PORT,
@@ -28,6 +33,11 @@ from .protocol import (
 )
 
 _LOGGER = logging.getLogger(__name__)
+
+# Masked input so the device password is never shown in clear text in the UI.
+_PASSWORD_SELECTOR = TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD))
+# TCP port numbers must be 1..65535.
+_PORT_VALIDATOR = vol.All(vol.Coerce(int), vol.Range(min=1, max=65535))
 
 
 async def _async_validate_connection(
@@ -126,7 +136,7 @@ class LorexDoorbellConfigFlow(ConfigFlow, domain=DOMAIN):
         schema = vol.Schema(
             {
                 vol.Required(CONF_HOST, default=suggested_host): str,
-                vol.Required(CONF_PORT, default=suggested_port): int,
+                vol.Required(CONF_PORT, default=suggested_port): _PORT_VALIDATOR,
                 vol.Required(
                     CONF_RTSP_PORT,
                     default=(
@@ -134,7 +144,7 @@ class LorexDoorbellConfigFlow(ConfigFlow, domain=DOMAIN):
                         if user_input
                         else DEFAULT_RTSP_PORT
                     ),
-                ): int,
+                ): _PORT_VALIDATOR,
                 vol.Required(
                     CONF_USERNAME,
                     default=(
@@ -143,7 +153,7 @@ class LorexDoorbellConfigFlow(ConfigFlow, domain=DOMAIN):
                         else DEFAULT_USERNAME
                     ),
                 ): str,
-                vol.Required(CONF_PASSWORD): str,
+                vol.Required(CONF_PASSWORD): _PASSWORD_SELECTOR,
             }
         )
         return self.async_show_form(step_id="user", data_schema=schema, errors=errors)
@@ -193,7 +203,7 @@ class LorexDoorbellConfigFlow(ConfigFlow, domain=DOMAIN):
                     CONF_USERNAME,
                     default=reauth_entry.data.get(CONF_USERNAME, DEFAULT_USERNAME),
                 ): str,
-                vol.Required(CONF_PASSWORD): str,
+                vol.Required(CONF_PASSWORD): _PASSWORD_SELECTOR,
             }
         )
         return self.async_show_form(
@@ -220,7 +230,7 @@ class LorexDoorbellConfigFlow(ConfigFlow, domain=DOMAIN):
             username = user_input[CONF_USERNAME].strip()
             password = user_input[CONF_PASSWORD]
             try:
-                await _async_validate_connection(
+                info = await _async_validate_connection(
                     host, port, rtsp_port, username, password
                 )
             except LorexAuthError:
@@ -231,6 +241,13 @@ class LorexDoorbellConfigFlow(ConfigFlow, domain=DOMAIN):
                 _LOGGER.exception("Unexpected error during Lorex reconfigure")
                 errors["base"] = "unknown"
             else:
+                # Make sure the new host is the same doorbell, not a different
+                # device that would inherit this entry's credentials and entities.
+                # (Entries created without a readable serial use a "host:port"
+                # fallback ID, which legitimately changes on reconfigure.)
+                if info.serial and ":" not in (reconf_entry.unique_id or ":"):
+                    await self.async_set_unique_id(info.serial)
+                    self._abort_if_unique_id_mismatch(reason="wrong_device")
                 return self.async_update_reload_and_abort(
                     reconf_entry,
                     data_updates={
@@ -249,16 +266,16 @@ class LorexDoorbellConfigFlow(ConfigFlow, domain=DOMAIN):
                 ): str,
                 vol.Required(
                     CONF_PORT, default=reconf_entry.data.get(CONF_PORT, DEFAULT_PORT)
-                ): int,
+                ): _PORT_VALIDATOR,
                 vol.Required(
                     CONF_RTSP_PORT,
                     default=reconf_entry.data.get(CONF_RTSP_PORT, DEFAULT_RTSP_PORT),
-                ): int,
+                ): _PORT_VALIDATOR,
                 vol.Required(
                     CONF_USERNAME,
                     default=reconf_entry.data.get(CONF_USERNAME, DEFAULT_USERNAME),
                 ): str,
-                vol.Required(CONF_PASSWORD): str,
+                vol.Required(CONF_PASSWORD): _PASSWORD_SELECTOR,
             }
         )
         return self.async_show_form(

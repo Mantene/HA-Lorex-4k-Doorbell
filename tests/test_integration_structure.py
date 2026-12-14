@@ -25,6 +25,8 @@ def _install_ha_stubs() -> None:
     core.CALLBACK_TYPE = object
     core.HomeAssistant = object
     core.callback = lambda fn: fn
+    exc = types.ModuleType("homeassistant.exceptions")
+    exc.HomeAssistantError = type("HomeAssistantError", (Exception,), {})
     helpers = types.ModuleType("homeassistant.helpers")
     dev_reg = types.ModuleType("homeassistant.helpers.device_registry")
     dev_reg.CONNECTION_NETWORK_MAC = "mac"
@@ -33,6 +35,7 @@ def _install_ha_stubs() -> None:
     sys.modules["homeassistant"] = ha
     sys.modules["homeassistant.config_entries"] = cfg
     sys.modules["homeassistant.core"] = core
+    sys.modules["homeassistant.exceptions"] = exc
     sys.modules["homeassistant.helpers"] = helpers
     sys.modules["homeassistant.helpers.device_registry"] = dev_reg
 

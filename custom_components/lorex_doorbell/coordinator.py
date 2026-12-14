@@ -11,6 +11,7 @@ from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.device_registry import CONNECTION_NETWORK_MAC, DeviceInfo
 
 from .const import (
@@ -320,13 +321,19 @@ class LorexDoorbellCoordinator:
 
     async def async_set_status_led(self, enabled: bool) -> None:
         """Set status LED (LightGlobal) and update cached state."""
-        await self.client.async_set_status_led(enabled)
+        try:
+            await self.client.async_set_status_led(enabled)
+        except LorexError as err:
+            raise HomeAssistantError(f"Could not set status LED: {err}") from err
         self.state.status_led = bool(enabled)
         self._notify_listeners()
 
     async def async_set_silence_chime(self, silenced: bool) -> None:
         """Set silence chime (DoorBellSound.SilenceEnable) and update cached state."""
-        table = await self.client.async_set_silence_chime(silenced)
+        try:
+            table = await self.client.async_set_silence_chime(silenced)
+        except LorexError as err:
+            raise HomeAssistantError(f"Could not set chime silence: {err}") from err
         self.state.silence_chime = bool(table.get("SilenceEnable", silenced))
         if "RingVolume" in table:
             self.state.ring_volume = int(table["RingVolume"])
@@ -334,7 +341,10 @@ class LorexDoorbellCoordinator:
 
     async def async_set_ring_volume(self, volume: int) -> None:
         """Set ring volume (DoorBellSound.RingVolume) and update cached state."""
-        table = await self.client.async_set_ring_volume(volume)
+        try:
+            table = await self.client.async_set_ring_volume(volume)
+        except LorexError as err:
+            raise HomeAssistantError(f"Could not set ring volume: {err}") from err
         self.state.ring_volume = int(table.get("RingVolume", volume))
         if "SilenceEnable" in table:
             self.state.silence_chime = bool(table["SilenceEnable"])

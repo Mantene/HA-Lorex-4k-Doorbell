@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 
 from homeassistant.components.camera import Camera, CameraEntityFeature
 from homeassistant.components.ffmpeg import async_get_image
@@ -14,6 +15,13 @@ from .coordinator import LorexDoorbellCoordinator
 from .entity import LorexDoorbellEntity
 
 _LOGGER = logging.getLogger(__name__)
+
+_RE_URL_CREDENTIALS = re.compile(r"(rtsp://)[^@/\s]+@", re.IGNORECASE)
+
+
+def _redact_credentials(text: str) -> str:
+    """Strip user:password from any RTSP URL that ends up in an error message."""
+    return _RE_URL_CREDENTIALS.sub(r"\1***:***@", text)
 
 
 async def async_setup_entry(
@@ -85,6 +93,6 @@ class LorexDoorbellCamera(LorexDoorbellEntity, Camera):
                 "Failed to grab snapshot from %s (subtype=%d): %s",
                 self.coordinator.client.host,
                 self._subtype,
-                err,
+                _redact_credentials(str(err)),
             )
             return None

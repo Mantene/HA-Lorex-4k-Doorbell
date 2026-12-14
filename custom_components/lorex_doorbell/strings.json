@@ -40,7 +40,8 @@
     "abort": {
       "already_configured": "This Lorex doorbell is already configured.",
       "reauth_successful": "Re-authentication was successful.",
-      "reconfigure_successful": "Reconfiguration was successful."
+      "reconfigure_successful": "Reconfiguration was successful.",
+      "wrong_device": "The device at this address is a different doorbell than the one this entry was set up for."
     }
   },
   "entity": {

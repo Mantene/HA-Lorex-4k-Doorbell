@@ -35,6 +35,12 @@ _CHALLENGE_STEP1_PKT = bytes.fromhex(
 )
 _LOGIN_STEP2_TAIL = b"\x01\x02\x00\x08\x00\x00\xa1\xaa"
 
+# Upper bounds on data accepted from the network, so a misbehaving or hostile
+# device on the LAN cannot make Home Assistant buffer unbounded memory.
+_MAX_PACKET_BODY = 1024 * 1024
+_MAX_RPC_MESSAGE = 4 * 1024 * 1024
+_MAX_PENDING_REASSEMBLIES = 64
+
 _RE_REALM = re.compile(r"Realm:([^\r\n]+)")
 _RE_RANDOM = re.compile(r"Random:([^\r\n]+)")
 
@@ -49,6 +55,10 @@ class LorexConnectionError(LorexError):
 
 class LorexAuthError(LorexError):
     """Raised when local authentication fails."""
+
+
+class LorexConfigError(LorexError):
+    """Raised when a config table read back from the device has an unexpected shape."""
 
 
 class LorexRpcError(LorexError):
@@ -223,8 +233,15 @@ def parse_event_stream_message(message: dict[str, Any]) -> list[LorexEvent]:
     return events
 
 
-def parse_dhdiscover_reply(data: bytes) -> LorexDiscoveredDevice | None:
-    """Parse a UDP 37810 DHIP DHDiscover reply packet."""
+def parse_dhdiscover_reply(
+    data: bytes, source_host: str | None = None
+) -> LorexDiscoveredDevice | None:
+    """Parse a UDP 37810 DHIP DHDiscover reply packet.
+
+    If ``source_host`` (the address the reply actually came from) is given, it is
+    used as the device host instead of the self-reported IP in the payload, so a
+    spoofed reply cannot point the config form at some other address.
+    """
     if len(data) <= 32 or data[4:8] != b"DHIP":
         return None
     raw_json = data[32:].rstrip(b"\n\x00")
@@ -232,7 +249,7 @@ def parse_dhdiscover_reply(data: bytes) -> LorexDiscoveredDevice | None:
         msg = json.loads(raw_json.decode("utf-8", errors="replace"))
     except json.JSONDecodeError:
         return None
-    if msg.get("method") != "client.notifyDevInfo":
+    if not isinstance(msg, dict) or msg.get("method") != "client.notifyDevInfo":
         return None
     params = msg.get("params")
     if not isinstance(params, dict):
@@ -240,18 +257,26 @@ def parse_dhdiscover_reply(data: bytes) -> LorexDiscoveredDevice | None:
     info = params.get("deviceInfo")
     if not isinstance(info, dict):
         return None
-    ipv4 = info.get("IPv4Address") or {}
-    host = ipv4.get("IPAddress")
+    ipv4 = info.get("IPv4Address")
+    reported_host = ipv4.get("IPAddress") if isinstance(ipv4, dict) else None
+    host = source_host or reported_host
     if not host:
         return None
+    try:
+        port = int(info.get("Port") or DEFAULT_PORT)
+    except (TypeError, ValueError):
+        port = DEFAULT_PORT
+    if not 1 <= port <= 65535:
+        port = DEFAULT_PORT
+    mac = msg.get("mac")
     return LorexDiscoveredDevice(
         host=str(host),
-        port=int(info.get("Port") or DEFAULT_PORT),
+        port=port,
         model=str(info.get("DeviceType") or "B862AJ"),
         serial=str(info.get("SerialNo") or ""),
         name=str(info.get("MachineName") or DEFAULT_NAME),
         manufacturer=str(info.get("Manufacturer") or "Lorex"),
-        mac=msg.get("mac"),
+        mac=mac if isinstance(mac, str) else None,
         firmware=str(info.get("Version") or ""),
     )
 
@@ -284,10 +309,14 @@ async def async_discover_devices(
             deadline = time.monotonic() + timeout
             while time.monotonic() < deadline:
                 try:
-                    data, _ = sock.recvfrom(8192)
+                    data, addr = sock.recvfrom(8192)
                 except socket.timeout:
                     continue
-                dev = parse_dhdiscover_reply(data)
+                try:
+                    dev = parse_dhdiscover_reply(data, source_host=addr[0])
+                except Exception:  # noqa: BLE001 - never let one bad reply abort discovery
+                    _LOGGER.debug("Ignoring malformed DHDiscover reply from %s", addr[0])
+                    continue
                 if dev:
                     key = dev.serial or dev.host
                     found[key] = dev
@@ -480,7 +509,7 @@ class LorexDoorbellClient:
     async def _read_packet(reader: asyncio.StreamReader) -> tuple[bytes, bytes]:
         hdr = await reader.readexactly(32)
         ext_len = struct.unpack("<I", hdr[4:8])[0]
-        if ext_len > 16 * 1024 * 1024:
+        if ext_len > _MAX_PACKET_BODY:
             raise LorexConnectionError(f"Unreasonable packet length: {ext_len}")
         body = await reader.readexactly(ext_len) if ext_len > 0 else b""
         return hdr, body
@@ -507,10 +536,20 @@ class LorexDoorbellClient:
                 req_id = struct.unpack("<I", hdr[8:12])[0]
                 total_len = struct.unpack("<I", hdr[16:20])[0]
 
+                if total_len > _MAX_RPC_MESSAGE:
+                    raise LorexConnectionError(
+                        f"Unreasonable RPC message length: {total_len}"
+                    )
                 if req_id not in pending_chunks:
+                    if len(pending_chunks) >= _MAX_PENDING_REASSEMBLIES:
+                        raise LorexConnectionError(
+                            "Too many incomplete multi-packet RPC messages"
+                        )
                     pending_chunks[req_id] = (total_len, bytearray())
                 expected_total, buf = pending_chunks[req_id]
                 buf.extend(body)
+                if len(buf) > _MAX_RPC_MESSAGE:
+                    raise LorexConnectionError("RPC message exceeded size limit")
                 if len(buf) < expected_total:
                     continue
 
@@ -697,10 +736,14 @@ class LorexDoorbellClient:
     async def async_set_status_led(self, enabled: bool) -> None:
         """Enable or disable the doorbell status LED (LightGlobal)."""
         table = await self.async_get_config("LightGlobal")
-        if isinstance(table, list) and table and isinstance(table[0], dict):
-            table[0]["Enable"] = bool(enabled)
-        else:
-            table = [{"Enable": bool(enabled)}]
+        if not (isinstance(table, list) and table and isinstance(table[0], dict)):
+            # Refuse to guess: writing a synthesized table would overwrite
+            # whatever the doorbell actually has stored.
+            raise LorexConfigError(
+                f"Unexpected LightGlobal config shape from {self.host}; "
+                "not writing status LED setting"
+            )
+        table[0]["Enable"] = bool(enabled)
         await self.async_set_config("LightGlobal", table)
 
     async def async_get_doorbell_sound(self) -> dict[str, Any]:
@@ -708,9 +751,21 @@ class LorexDoorbellClient:
         table = await self.async_get_config("DoorBellSound")
         return dict(table) if isinstance(table, dict) else {}
 
+    async def _async_read_doorbell_sound_for_write(self) -> dict[str, Any]:
+        """Read DoorBellSound for a read-modify-write, refusing unexpected shapes."""
+        table = await self.async_get_config("DoorBellSound")
+        if not isinstance(table, dict) or not table:
+            # Refuse to guess: writing a partial table would wipe the
+            # doorbell's other chime settings.
+            raise LorexConfigError(
+                f"Unexpected DoorBellSound config shape from {self.host}; "
+                "not writing chime setting"
+            )
+        return table
+
     async def async_set_silence_chime(self, silenced: bool) -> dict[str, Any]:
         """Toggle DoorBellSound.SilenceEnable while preserving other fields."""
-        table = await self.async_get_doorbell_sound()
+        table = await self._async_read_doorbell_sound_for_write()
         table["SilenceEnable"] = bool(silenced)
         await self.async_set_config("DoorBellSound", table)
         return table
@@ -718,7 +773,7 @@ class LorexDoorbellClient:
     async def async_set_ring_volume(self, volume: int) -> dict[str, Any]:
         """Set DoorBellSound.RingVolume (0..100) while preserving other fields."""
         clamped = max(0, min(100, int(volume)))
-        table = await self.async_get_doorbell_sound()
+        table = await self._async_read_doorbell_sound_for_write()
         table["RingVolume"] = clamped
         await self.async_set_config("DoorBellSound", table)
         return table
